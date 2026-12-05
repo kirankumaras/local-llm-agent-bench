@@ -37,7 +37,8 @@ while ($true) {
     $gpuLine = & nvidia-smi --query-gpu=temperature.gpu,memory.used,memory.total,power.draw,utilization.gpu --format=csv,noheader,nounits 2>$null
     $gpuTemp = -1; $vramUsed = -1; $vramTotal = -1; $gpuW = 0; $gpuUtil = 0
     if ($gpuLine) {
-        $g = $gpuLine.Split(",") | ForEach-Object { $_.Trim() }
+        $firstGpuLine = ($gpuLine -split "`r?`n" | Select-Object -First 1)
+        $g = $firstGpuLine.Split(",") | ForEach-Object { $_.Trim() }
         $gpuTemp   = [int]$g[0]
         $vramUsed  = [int]$g[1]
         $vramTotal = [int]$g[2]
@@ -45,13 +46,36 @@ while ($true) {
         $gpuUtil   = [int]$g[4]
     }
 
-    $os = Get-CimInstance Win32_OperatingSystem
-    $pf = Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | Select-Object -First 1
-    $freeGB = [math]::Round($os.FreePhysicalMemory / 1MB, 2)
-    $pageMB = if ($pf) { [int]$pf.CurrentUsage } else { 0 }
+    $freeGB = 0.0; $pageMB = 0
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+        $freeGB = [math]::Round($os.FreePhysicalMemory / 1MB, 2)
+    } catch {
+        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction SilentlyContinue
+        $ci = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+        $freeGB = [math]::Round($ci.AvailablePhysicalMemory / 1GB, 2)
+    }
+    try {
+        $pf = Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Select-Object -First 1
+        if ($pf) { $pageMB = [int]$pf.CurrentUsage }
+    } catch {}
 
-    $bat = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
-    $onBattery = ($bat -and $bat.BatteryStatus -notin @(2, 6, 7, 8))
+    $onBattery = $false
+    $batteryPct = $null
+    try {
+        $bat = Get-CimInstance Win32_Battery -ErrorAction Stop | Select-Object -First 1
+        if ($bat) {
+            $onBattery = ($bat.BatteryStatus -notin @(2, 6, 7, 8))
+            $batteryPct = $bat.EstimatedChargeRemaining
+        }
+    } catch {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+            $ps = [System.Windows.Forms.SystemInformation]::PowerStatus
+            $onBattery = ($ps.PowerLineStatus -eq [System.Windows.Forms.PowerLineStatus]::Offline)
+            $batteryPct = [math]::Round($ps.BatteryLifePercent * 100)
+        } catch {}
+    }
 
     $criticalReasons = @()
     $warnReasons = @()
@@ -68,7 +92,7 @@ while ($true) {
         $criticalReasons += "SWAP THRASH ${pageMB}MB >= $($safety.max_pagefile_used_mb)MB"
     }
     if ($safety.require_ac_power -and $onBattery) {
-        $warnReasons += "On Battery ($($bat.EstimatedChargeRemaining)%)"
+        $warnReasons += "On Battery (${batteryPct}%)"
     }
 
     $line = ("[{0}] GPU: {1}C {2}W ({3}%) | VRAM: {4}/{5} MiB | RAM Free: {6} GB | Page: {7} MB" -f `

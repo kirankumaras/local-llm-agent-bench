@@ -23,6 +23,8 @@
   "safety": {
     "require_localhost_only": true,
     "require_ac_power": true,
+    "require_gpu": true,
+    "min_free_vram_mb": 5600,
     "min_free_ram_gb": 2.5,
     "critical_free_ram_gb": 1.5,
     "max_pagefile_used_mb": 6144,
@@ -37,6 +39,10 @@
     "auto_unload_on_critical": true
   },
   "benchmark": {
+    "models": [
+      "qwen3:8b",
+      "qwen2.5-coder:14b"
+    ],
     "context_sizes": [4096, 8192, 16384],
     "num_gpu_high_ctx": 33,
     "max_predict_tokens": 1024,

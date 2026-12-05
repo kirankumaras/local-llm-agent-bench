@@ -16,7 +16,7 @@ All settings and benchmark numbers in this repository were measured on **one spe
 - **Runtime:** Native Windows Ollama `0.40.21` (no Docker)
 
 ### Scope & Assumptions
-- **Hardware-specific defaults:** `num_gpu: 37` and `num_ctx: 8192` assume ~5.5 GiB of free NVIDIA VRAM and `nvidia-smi` availability. If Windows shares your NVIDIA GPU for display (single-GPU desktops), or if you have less VRAM, AMD/Intel GPUs, macOS, or Linux, **lower `num_gpu` / `num_ctx`** in `local_agent_config.json` (or set `num_gpu: 0` for Ollama auto-offload) before running.
+- **Hardware-specific defaults:** `num_gpu: 37`, `num_ctx: 8192`, `require_gpu: true`, and `min_free_vram_mb: 5600` assume ~5.5 GiB of free NVIDIA VRAM and `nvidia-smi` availability. If Windows shares your NVIDIA GPU for display (single-GPU desktops), or if you have less VRAM, AMD/Intel GPUs, macOS, or Linux, **lower `num_gpu` / `num_ctx` / `min_free_vram_mb`** in `local_agent_config.json` (or set `num_gpu: 0` and `require_gpu: false`) before running.
 - **Single-user, localhost-only:** Intended strictly for single-user offline use (`127.0.0.1:11434`, `OLLAMA_NUM_PARALLEL=1`). Do **not** bind to `0.0.0.0` on untrusted networks (Ollama has no built-in auth).
 - **Configuration tuning only:** Uses stock `qwen3:8b` weights with tuned Modelfile parameters and system prompt — no model weight fine-tuning (LoRA) is performed.
 
@@ -31,9 +31,9 @@ All settings and benchmark numbers in this repository were measured on **one spe
 | File | What It Does |
 |---|---|
 | `local_agent_config.json` | Single config file for Ollama env vars, GPU layers, context, sampler settings, system prompt, and safety limits. |
-| `start_local_agent.ps1` | Runs 7 pre-flight safety checks, applies env vars, starts Ollama, refreshes `PATH`, and builds the tuned model profile. |
+| `start_local_agent.ps1` | Resource-gated launcher: checks live VRAM, RAM, pagefile, GPU temp, and model availability against `local_agent_config.json`; blocks launch and lists offending apps if resources are short (never auto-kills apps), or starts Ollama and launches the agent. |
 | `watch_local_agent.ps1` | Live 5-second monitor (GPU temp, VRAM, RAM, swap, AC power) that auto-unloads models if limits are breached. |
-| `benchmark_local_llm.ps1` | Offline 5-stage benchmark (SWE concurrency, System Design/Data/MLOps/AWS, Clarify-First & Anti-Hallucination, `4K/8K/16K` context scaling, native tool calling). |
+| `benchmark_local_llm.ps1` | Offline 5-stage multi-model benchmark (SWE concurrency, System Design/Data/MLOps/AWS, Clarify-First & Anti-Hallucination, `4K/8K/16K` context scaling, native tool calling) that outputs a side-by-side comparison report and recommended `local_agent_config.json` values. |
 | `.gitignore` | Keeps generated `benchmark_results/` and `Modelfile.local_agent` out of Git. |
 
 ---
@@ -63,8 +63,8 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 git clone https://github.com/kirankumaras/local-llm-agent-bench.git
 cd local-llm-agent-bench
 
-# Persist tuned Ollama env vars and start the local server
-.\start_local_agent.ps1 -PersistEnv
+# Persist tuned Ollama env vars and start the local server only (before pulling the model)
+.\start_local_agent.ps1 -PersistEnv -ServerOnly
 
 # Download base model once (100% offline after this)
 ollama pull qwen3:8b
@@ -72,7 +72,7 @@ ollama pull qwen3:8b
 
 ### Step 5 — Build Your Tuned Profile (`0 B` Extra Disk Space)
 ```powershell
-.\start_local_agent.ps1 -PersistEnv -CreateProfileModel
+.\start_local_agent.ps1 -PersistEnv -CreateProfileModel -ServerOnly
 ```
 **Check:** `ollama list` shows `qwen3-8b-swe` sharing the same `5.2 GB` weights as `qwen3:8b`.
 
@@ -84,8 +84,11 @@ ollama pull qwen3:8b
 ```powershell
 cd local-llm-agent-bench
 .\start_local_agent.ps1
-ollama run qwen3-8b-swe
 ```
+`start_local_agent.ps1` checks live free **VRAM (`>= 5600 MiB`)**, **RAM (`>= 2.5 GB`)**, **Pagefile (`< 6144 MB`)**, **GPU temp (`< 85°C`)**, and **model availability** against `local_agent_config.json`:
+- If another application is taking the RAM/VRAM needed, launch is **blocked** and the offending apps are listed so you can close them manually and re-run (it will never terminate your apps automatically).
+- If all checks pass, it starts Ollama and launches `ollama run qwen3-8b-swe` directly.
+- Use `.\start_local_agent.ps1 -CheckOnly` anytime to preview resource availability without starting anything.
 
 ### 2. Monitor System Health (Terminal 2 — Optional)
 ```powershell
@@ -116,7 +119,7 @@ Get-Process ollama* | Stop-Process -Force
 
 ## Connect to IDEs, Coding Agents & Docker Apps (Offline)
 
-Ollama exposes a local OpenAI-compatible API:
+Ollama exposes a local OpenAI-compatible API (run `.\start_local_agent.ps1 -ServerOnly` to start the API server without opening interactive CLI chat):
 - **IDE / Coding Agents (Cline, Roo Code, Continue, Aider, OpenCode):**
   - Base URL: `http://127.0.0.1:11434/v1` | Model: `qwen3-8b-swe` | API Key: `ollama`
 - **From inside a Docker container:**
@@ -127,26 +130,62 @@ Ollama exposes a local OpenAI-compatible API:
 
 ## Key Configurable Settings (`local_agent_config.json`)
 
-Edit `local_agent_config.json`, then run `.\start_local_agent.ps1 -PersistEnv -CreateProfileModel` to apply.
+Edit `local_agent_config.json`, then run `.\start_local_agent.ps1 -PersistEnv -CreateProfileModel` to rebuild the profile and launch the agent (add `-ServerOnly` to rebuild without opening interactive chat).
 
 | Category | Key Settings | Why |
 |---|---|---|
 | **GPU & Context** | `num_gpu: 37`, `num_ctx: 8192`, `OLLAMA_FLASH_ATTENTION: 1`, `OLLAMA_KV_CACHE_TYPE: q8_0` | Fits **100% of `qwen3:8b` on 6 GiB VRAM** (`~5.5 GiB` used) — **4× faster** than Ollama's auto-default (`42.8` vs `10.7 tok/s`). |
 | **Anti-Loop & Quality** | `temperature: 0.6`, `top_p: 0.95`, `top_k: 20`, `repeat_penalty: 1.1`, `num_predict: 3072` | Prevents Qwen3 `<think>` loops and avoids mid-sentence truncation. |
 | **Agent Behavior** | `system_prompt` | Enforces **clarify-first before implementing**, **zero hallucination** on flags/APIs, SWE/Data/MLOps/Cloud rigor, and step-by-step verification. |
-| **Safety Guardrails** | `OLLAMA_HOST: 127.0.0.1:11434`, `max_gpu_temp_c: 85`, `min_free_ram_gb: 2.5`, `critical_free_ram_gb: 1.5`, `max_pagefile_used_mb: 6144`, `context_warn_pct: 80` | Blocks LAN exposure, prevents overheating & SSD swap thrashing, warns before silent context truncation. |
+| **Safety Guardrails** | `OLLAMA_HOST: 127.0.0.1:11434`, `require_gpu: true`, `min_free_vram_mb: 5600`, `max_gpu_temp_c: 85`, `min_free_ram_gb: 2.5`, `critical_free_ram_gb: 1.5`, `max_pagefile_used_mb: 6144`, `context_warn_pct: 80` | Blocks LAN exposure and refuses launch (listing apps to close manually) when free VRAM/RAM/temp don't meet config requirements; prevents overheating & SSD swap thrashing. |
 
 ---
 
-## Run the 5-Stage Benchmark
+## Benchmark Models & Tune Your Config (Separate Workflow)
 
+Run the benchmark suite before tuning `local_agent_config.json` for your machine. It evaluates every installed model listed in `benchmark.models` (default: `qwen3:8b`, `qwen2.5-coder:14b`), includes any previously saved `*_report.json` files for models no longer installed, generates a **side-by-side comparison report**, and outputs a **recommended config** (`benchmark_results\*_recommended_config.json`).
+
+### 1. Start the Ollama Server Only (No Interactive Agent)
 ```powershell
+.\start_local_agent.ps1 -ServerOnly
+```
+*(Starts the background Ollama API server after checking resources, without launching `ollama run`.)*
+
+### 2. Pull Any Additional Models You Want to Compare (Optional)
+```powershell
+ollama pull qwen3:8b
+ollama pull qwen2.5-coder:14b
+```
+*(Or add any Ollama model names to `benchmark.models` in `local_agent_config.json`.)*
+
+### 3. Run the 5-Stage Multi-Model Benchmark
+```powershell
+# Benchmark all installed candidate models from local_agent_config.json -> benchmark.models
 .\benchmark_local_llm.ps1
-# Or run without interactive low-RAM prompts:
-.\benchmark_local_llm.ps1 -NonInteractive
+
+# Compare specific models explicitly (non-interactive)
+.\benchmark_local_llm.ps1 -Models @("qwen3:8b", "qwen2.5-coder:14b") -NonInteractive
+
+# Re-generate comparison table & recommended config from existing benchmark_results\*_report.json files
+.\benchmark_local_llm.ps1 -CompareOnly
 ```
 
-Tests: **(1)** SWE Concurrency & Edge Cases, **(2)** System Design + Data Eng + MLOps + Docker/AWS, **(3)** Clarify-First & Anti-Hallucination Trap (2 fake flags), **(4)** Context Scaling (`4096 → 8192 → 16384`), **(5)** Native OpenAI `tool_calls`. Reports and answers save to `benchmark_results\`.
+Tests per model: **(1)** SWE Concurrency & Edge Cases, **(2)** System Design + Data Eng + MLOps + Docker/AWS, **(3)** Clarify-First & Anti-Hallucination Trap (2 fake flags), **(4)** Context Scaling (`4096 → 8192 → 16384`), **(5)** Native OpenAI `tool_calls`.
+
+### 4. Review Recommended Settings, Tune `local_agent_config.json` & Launch the Agent
+Each benchmark run writes a side-by-side comparison (`benchmark_results\*_comparison_report.md`) and a ready-to-review full config (`benchmark_results\*_recommended_config.json`) derived directly from your measured results:
+- **Best `model` & `profile_model_name`:** Ranked across decode speed (`tok/s`), GPU offload (`%`), native `tool_calls`, stability (no RAM/thermal alerts), and clarify/anti-hallucination accuracy.
+- **Best `defaults.num_ctx`:** Largest tested context size (`4096` / `8192` / `16384`) that stayed safe with `>= 90%` GPU offload (or largest safe context if none reached 90% GPU).
+- **Safe `safety.min_free_vram_mb`:** Measured VRAM at the recommended context `+ ~100 MiB` headroom (capped below total GPU VRAM) for the pre-flight launcher gate.
+- **Safe `safety.min_free_ram_gb`:** Scales automatically with measured CPU spill (`max(2.5 GB, CPU_spill + 2.0 GB)`).
+- **Full `env` & sampler defaults:** Preserves `OLLAMA_FLASH_ATTENTION`, `OLLAMA_KV_CACHE_TYPE`, sampler parameters, and guardrails in a complete JSON file ready to copy into `local_agent_config.json`.
+- **Note on `num_gpu` for newly added models:** The primary model in `local_agent_config.json` uses your configured `num_gpu` (e.g., `37` for `qwen3:8b`). Other candidate models in `benchmark.models` are benchmarked with `num_gpu: 0` (Ollama auto-offload) so differing layer counts don't OOM — if a new winning model shows `< 100%` GPU offload with spare VRAM, re-test it with `.\benchmark_local_llm.ps1 -Model <name> -NumGpu <N>` to push more layers onto GPU.
+
+Apply your chosen settings to `local_agent_config.json`, then rebuild your profile and launch the resource-gated agent:
+```powershell
+.\start_local_agent.ps1 -PersistEnv -CreateProfileModel -ServerOnly
+.\start_local_agent.ps1
+```
 
 ### Reference Results (RTX 3060 Laptop 6 GiB VRAM / Ryzen 7 5800H / 16 GB Single-Channel RAM)
 
