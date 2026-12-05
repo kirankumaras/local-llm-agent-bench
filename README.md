@@ -60,7 +60,7 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
 ### Step 4 — Clone Repo, Start Server & Pull Model (~5.2 GB)
 ```powershell
-git clone <your-repo-url>
+git clone https://github.com/kirankumaras/local-llm-agent-bench.git
 cd local-llm-agent-bench
 
 # Persist tuned Ollama env vars and start the local server
