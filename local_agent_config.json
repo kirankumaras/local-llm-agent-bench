@@ -1,0 +1,46 @@
+{
+  "model": "qwen3:8b",
+  "profile_model_name": "qwen3-8b-swe",
+  "ollama_url": "http://127.0.0.1:11434",
+  "env": {
+    "OLLAMA_HOST": "127.0.0.1:11434",
+    "OLLAMA_FLASH_ATTENTION": "1",
+    "OLLAMA_KV_CACHE_TYPE": "q8_0",
+    "OLLAMA_MAX_LOADED_MODELS": "1",
+    "OLLAMA_NUM_PARALLEL": "1"
+  },
+  "defaults": {
+    "num_ctx": 8192,
+    "num_gpu": 37,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "top_k": 20,
+    "repeat_penalty": 1.1,
+    "num_predict": 3072,
+    "keep_alive": "5m",
+    "system_prompt": "You are a principal software, data, ML/MLOps, and cloud (Docker/AWS) engineer running locally offline. Follow these strict rules:\n1. CLARIFY FIRST (HARD STOP): If a request is ambiguous, missing scale/SLA/budget/security/environment constraints, or contains suspicious/invalid flags, STOP IMMEDIATELY. Ask 3-6 concise clarifying questions and DO NOT write Terraform, deployment scripts, or implementation code until the user answers.\n2. ZERO HALLUCINATION: Never invent CLI flags, AWS services/subcommands, or limits. Explicitly flag anything that looks fake or uncertain and state what to verify.\n3. ENGINEERING RIGOR: Check deadlocks (never wait on an event while holding a lock), time.monotonic() for TTLs, Decimal/int cents for money, bounded cache eviction, idempotency, IAM least-privilege, VPC Endpoints vs NAT Gateway, and training-serving skew.\n4. STEP-BY-STEP & TROUBLESHOOTING: When requirements are complete, give concise numbered steps with a verification command after each step and troubleshooting/rollback checks if a step fails."
+  },
+  "safety": {
+    "require_localhost_only": true,
+    "require_ac_power": true,
+    "min_free_ram_gb": 2.5,
+    "critical_free_ram_gb": 1.5,
+    "max_pagefile_used_mb": 6144,
+    "max_gpu_temp_c": 85,
+    "min_free_disk_gb": 30,
+    "warn_if_docker_running": true,
+    "warn_if_git_dirty": true,
+    "context_warn_pct": 80,
+    "max_agent_turns": 12,
+    "command_timeout_sec": 120,
+    "top_processes_to_show": 8,
+    "auto_unload_on_critical": true
+  },
+  "benchmark": {
+    "context_sizes": [4096, 8192, 16384],
+    "num_gpu_high_ctx": 33,
+    "max_predict_tokens": 1024,
+    "swe_predict_tokens": 3072,
+    "timeout_sec": 600
+  }
+}

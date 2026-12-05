@@ -1,0 +1,11 @@
+# Generated benchmark reports & model answers
+benchmark_results/
+
+# Generated from local_agent_config.json by start_local_agent.ps1
+Modelfile.local_agent
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+*.log
